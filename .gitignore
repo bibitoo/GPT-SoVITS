@@ -193,3 +193,11 @@ cython_debug/
 
 # PyPI configuration file
 .pypirc
+
+# 本地 TTS 服务（server.py）的运行产物与私有素材
+_download/
+server.log
+server.pid
+voice_samples/
+GPT_SoVITS/text/ja_userdic/user.dict
+GPT_SoVITS/text/ja_userdic/userdict.md5
