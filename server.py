@@ -40,8 +40,12 @@ import uvicorn
 
 REPO_ROOT = os.path.dirname(os.path.abspath(__file__))
 os.chdir(REPO_ROOT)
-if REPO_ROOT not in sys.path:
-    sys.path.insert(0, REPO_ROOT)
+# GPT-SoVITS 的推理代码用 `from AR...` / `from feature_extractor...` 这种以 GPT_SoVITS/ 为根的导入，
+# 宿主环境里靠 users.pth 加进 sys.path，干净环境（如容器）里必须自己加，否则 import TTS 就报 No module named 'AR'
+GPT_DIR = os.path.join(REPO_ROOT, "GPT_SoVITS")
+for _p in (REPO_ROOT, GPT_DIR, os.path.join(GPT_DIR, "BigVGAN")):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
 
 # ---------------- 全局配置 ----------------
 VOICE_DIR = os.environ.get("GSV_VOICE_DIR", os.path.join(REPO_ROOT, "voice_samples"))
