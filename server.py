@@ -114,6 +114,7 @@ class TTSEngine:
         """
         for sent in split_sentences(text):
             req = build_request(sent, voice_id, speed, lang)
+            print("合成 lang=%s: %r" % (req["text_lang"], sent[:40]), flush=True)
             best, best_rms = None, -1.0
             for attempt in range(1, MAX_ATTEMPTS + 1):
                 got = []
@@ -135,27 +136,44 @@ class TTSEngine:
 
 
 def guess_text_lang(text: str) -> str:
-    """按字符集判定目标文本语言，不走模型的自动语言检测。
+    """按字符集判定目标文本语言，不走模型的自动语言检测，且中文一律用 all_zh。
 
-    坑：text_lang="auto" 会用 fast_langdetect 做语言分段，中文短句/古诗经常被判成日语
+    坑 1：text_lang="auto" 会用 fast_langdetect 做语言分段，中文短句/古诗经常被判成日语
     （实测「阁中帝子今何在，」→ ja、「珠帘暮卷西山雨。」→ ja），随后走 pyopenjtalk
     前端（日志 WARNING: JPCommonLabel_insert_pause()），合成出来就是中文里夹日语。
-    中文里不会出现假名，所以按字符集判最稳：假名→ja、谚文→ko、汉字→zh、其余→en。
+    中文里不会出现假名，所以按字符集判最稳：假名→ja、谚文→ko、汉字→zh。
+
+    坑 2：中文必须传 all_zh 而不是 zh。传 "zh" 会走 TextPreprocessor 的 else 分支，
+    仍拿 LangSegmenter.getTexts(text) 的自动检测结果决定哪些片段按英文念：
+    「对，13600KF九百多，」里的 13600KF 被整段判成 en → 数字念成英文
+    （thirteen thousand six hundred K F）。用 all_zh 才会把数字并回中文段
+    （13600 → 幺三六零零），单独的字母仍按 en 念（KF → K F）。
+
+    坑 3：App 按句切块后可能传来不带汉字的片段（"13600"、"9800X3D"），
+    若按字符集落到 en 又会念成英文；中文对话里的数字/型号片段默认按中文念，
+    只有「有字母且没数字」的纯英文片段（Hello world / AMD）才按 en。
     """
-    if re.search(r"[\u3040-\u30ff]", text or ""):
-        return "ja"
-    if re.search(r"[\uac00-\ud7af]", text or ""):
-        return "ko"
-    if re.search(r"[\u4e00-\u9fff]", text or ""):
-        return "zh"
-    return "en"
+    t = text or ""
+    if re.search(r"[\u3040-\u30ff]", t):
+        return "all_ja"
+    if re.search(r"[\uac00-\ud7af]", t):
+        return "all_ko"
+    if re.search(r"[\u4e00-\u9fff]", t):
+        return "all_zh"
+    if re.search(r"[A-Za-z]", t) and not re.search(r"\d", t):
+        return "en"
+    return "all_zh"
+
+
+# 显式传 zh/ja/ko 时也升级成 all_*，避免落进 else 分支再被自动检测把数字判成英文
+_LANG_ALIAS = {"zh": "all_zh", "ja": "all_ja", "ko": "all_ko"}
 
 
 def resolve_text_lang(text: str, override: str = "") -> str:
     """优先级：请求参数 lang > 环境变量 GSV_TEXT_LANG > 按字符集判定。"""
     forced = (override or DEFAULT_TEXT_LANG or "").strip()
     if forced:
-        return forced
+        return _LANG_ALIAS.get(forced, forced)
     return guess_text_lang(text)
 
 
@@ -341,7 +359,8 @@ async def tts(tts_text: str = Form(), voice: str = Form(""), stream: int = Form(
     """统一播报：voice 为空/不存在时用第一个音色；返回裸 PCM(s16le, 单声道)。
 
     stream=1（默认）逐句合成、边算边发；stream=0 整篇算完一次性返回。
-    lang 留空按字符集判定（zh/ja/ko/en），传 auto 才用模型自动检测。
+    lang 留空按字符集判定（中文→all_zh、日语→all_ja、韩语→all_ko、纯英文→en），
+    显式传 zh/ja/ko 会转成 all_*，传 auto 才用模型自动检测。
     """
     text = (tts_text or "").strip()
     if not text:
